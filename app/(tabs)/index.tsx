@@ -1,98 +1,166 @@
-import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
+import { Audio } from "expo-av";
+import { useEffect, useState } from "react";
+import {
+  Alert,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
 
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+import SearchBar from "../../src/components/SearchBar";
+import { searchWord } from "../../src/services/dictionaryAPI";
+import { addFavorite } from "../../src/storage/favorites";
+import { addHistory } from "../../src/storage/history";
+
+// Your word list
+export const words = [
+  { word: "Resilience", definition: "The ability to recover quickly from difficulties." },
+  { word: "Serenity", definition: "The state of being calm and peaceful." },
+  { word: "Innovation", definition: "The process of introducing new ideas." },
+  { word: "Ambition", definition: "A strong desire to achieve something." },
+  { word: "Harmony", definition: "Agreement and peaceful coexistence." },
+  { word: "Integrity", definition: "The quality of being honest and having strong moral principles." },
+  { word: "Gratitude", definition: "The quality of being thankful." },
+  { word: "Curiosity", definition: "A strong desire to know or learn something." },
+];
 
 export default function HomeScreen() {
-  return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
-        />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
-            />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
+  const [search, setSearch] = useState("");
+  const [word, setWord] = useState("");
+  const [phonetic, setPhonetic] = useState("");
+  const [partOfSpeech, setPartOfSpeech] = useState("");
+  const [meaning, setMeaning] = useState("");
+  const [example, setExample] = useState("");
+  const [synonyms, setSynonyms] = useState<string[]>([]);
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const [isWordOfTheDay, setIsWordOfTheDay] = useState(false);
 
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
-      </ThemedView>
-    </ParallaxScrollView>
+  async function loadWordData(wordToFetch: string, isDaily = false) {
+    const data = await searchWord(wordToFetch);
+    const result = data?.[0];
+
+    if (!result) {
+      if (!isDaily) Alert.alert("Word not found.");
+      return;
+    }
+
+    setWord(result.word);
+    setPhonetic(result.phonetic || "");
+    setPartOfSpeech(result.meanings?.[0]?.partOfSpeech || "Unknown");
+    setMeaning(result.meanings?.[0]?.definitions?.[0]?.definition || "No definition available.");
+    setExample(result.meanings?.[0]?.definitions?.[0]?.example || "");
+    setSynonyms(result.meanings?.[0]?.synonyms || []);
+    setAudioUrl(result.phonetics?.find((p: any) => p.audio)?.audio || null);
+    setIsWordOfTheDay(isDaily);
+  }
+
+  // Set the word of the day based on the current date
+  useEffect(() => {
+    const dayOfYear = Math.floor((new Date().getTime() - new Date(new Date().getFullYear(), 0, 0).getTime()) / 86400000);
+    const dailyWordObj = words[dayOfYear % words.length];
+    loadWordData(dailyWordObj.word, true);
+  }, []);
+
+  async function playSound() {
+    if (!audioUrl) return;
+    try {
+      const { sound } = await Audio.Sound.createAsync({ uri: audioUrl });
+      await sound.playAsync();
+      sound.setOnPlaybackStatusUpdate((status) => {
+        if (status.isLoaded && status.didJustFinish) sound.unloadAsync();
+      });
+    } catch (error) {
+      Alert.alert("Error", "Could not play audio.");
+    }
+  }
+
+  async function handleSearch() {
+    if (!search.trim()) {
+      Alert.alert("Please enter a word.");
+      return;
+    }
+    await loadWordData(search, false);
+    await addHistory(search);
+  }
+
+  async function saveFavorite() {
+    if (!word) return;
+    await addFavorite(word);
+    Alert.alert("Success", `"${word}" has been added to Favorites ❤️`);
+  }
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <Text style={styles.logo}>📖</Text>
+      <Text style={styles.title}>QUADARY APP</Text>
+
+      <SearchBar value={search} onChangeText={setSearch} />
+
+      <TouchableOpacity style={styles.button} onPress={handleSearch}>
+        <Text style={styles.buttonText}>SEARCH</Text>
+      </TouchableOpacity>
+
+      <ScrollView style={{ marginTop: 20 }} showsVerticalScrollIndicator={false}>
+        {word !== "" && (
+          <View style={styles.card}>
+            {isWordOfTheDay && <Text style={styles.dailyBadge}>✨ Word of the Day</Text>}
+            <Text style={styles.word}>{word}</Text>
+            
+            <View style={styles.phoneticRow}>
+              {phonetic !== "" && <Text style={styles.phonetic}>{phonetic}</Text>}
+              {audioUrl && (
+                <TouchableOpacity onPress={playSound} style={styles.audioButton}>
+                  <Text>🔊 Play Audio</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            <Text style={styles.heading}>Part of Speech</Text>
+            <Text style={styles.definition}>{partOfSpeech}</Text>
+            <Text style={styles.heading}>Definition</Text>
+            <Text style={styles.definition}>{meaning}</Text>
+
+            {example !== "" && (
+              <>
+                <Text style={styles.heading}>Example</Text>
+                <Text style={styles.definition}>"{example}"</Text>
+              </>
+            )}
+
+            {synonyms.length > 0 && (
+              <>
+                <Text style={styles.heading}>Synonyms</Text>
+                <Text style={styles.definition}>{synonyms.join(", ")}</Text>
+              </>
+            )}
+
+            <TouchableOpacity style={styles.favoriteButton} onPress={saveFavorite}>
+              <Text style={styles.favoriteText}>❤️ Add to Favorites</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  titleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  stepContainer: {
-    gap: 8,
-    marginBottom: 8,
-  },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
-  },
+  dailyBadge: { color: "#F59E0B", fontWeight: "bold", marginBottom: 5 },
+  phoneticRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 5 },
+  audioButton: { backgroundColor: '#E5E7EB', padding: 8, borderRadius: 8 },
+  container: { flex: 1, backgroundColor: "#2563EB", padding: 20 },
+  logo: { fontSize: 70, textAlign: "center", marginTop: 40, marginBottom: 10 },
+  title: { color: "#FFFFFF", fontSize: 32, fontWeight: "bold", textAlign: "center", marginBottom: 30 },
+  button: { backgroundColor: "#F59E0B", height: 50, justifyContent: "center", alignItems: "center", borderRadius: 15, marginTop: 15 },
+  buttonText: { color: "#FFFFFF", fontSize: 18, fontWeight: "bold" },
+  card: { backgroundColor: "#FFFFFF", borderRadius: 20, padding: 20, marginBottom: 30, elevation: 5 },
+  word: { fontSize: 34, fontWeight: "bold", color: "#2563EB" },
+  phonetic: { fontSize: 18, color: "#6B7280", fontStyle: "italic" },
+  heading: { marginTop: 20, fontSize: 18, fontWeight: "bold", color: "#111827" },
+  definition: { marginTop: 8, fontSize: 17, lineHeight: 28, color: "#374151" },
+  favoriteButton: { backgroundColor: "#EF4444", marginTop: 25, paddingVertical: 14, borderRadius: 12, alignItems: "center" },
+  favoriteText: { color: "#FFFFFF", fontSize: 18, fontWeight: "bold" },
 });
